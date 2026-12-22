@@ -199,6 +199,45 @@ fn truncated_pe_and_unknown_files_fail_without_panic() {
 }
 
 #[test]
+fn committed_exe_and_macos_fixtures_can_be_inspected() {
+    let exe = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hello.exe");
+    let macho = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hello-macos");
+
+    let exe_text = run(&["inspect", exe]);
+    let exe_json = run(&["inspect", exe, "--format", "json"]);
+    let macho_text = run(&["inspect", macho]);
+    let macho_json = run(&["inspect", macho, "--format", "json"]);
+    assert!(exe_text.status.success(), "{:?}", exe_text);
+    assert!(macho_text.status.success(), "{:?}", macho_text);
+
+    let exe_out = String::from_utf8(exe_text.stdout).unwrap();
+    assert!(exe_out.contains("Parser: pelite"));
+    assert!(exe_out.contains("KERNEL32.dll"));
+    assert!(exe_out.contains("puts"));
+
+    let macho_out = String::from_utf8(macho_text.stdout).unwrap();
+    assert!(macho_out.contains("Parser: schnauzer"));
+    assert!(macho_out.contains("/usr/lib/libSystem.B.dylib"));
+
+    let exe_value: serde_json::Value = serde_json::from_slice(&exe_json.stdout).unwrap();
+    assert_eq!(exe_value["format"], "pe");
+    assert_eq!(exe_value["parser"], "pelite");
+    assert!(exe_value["pe"]["imports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|name| name == "KERNEL32.dll"));
+
+    let macho_value: serde_json::Value = serde_json::from_slice(&macho_json.stdout).unwrap();
+    assert_eq!(macho_value["format"], "macho");
+    assert_eq!(macho_value["parser"], "schnauzer");
+    assert_eq!(
+        macho_value["macho"]["slices"][0]["dylibs"][0]["name"],
+        "/usr/lib/libSystem.B.dylib"
+    );
+}
+
+#[test]
 fn elf_inspect_still_reports_needed() {
     let output = run(&["inspect", env!("CARGO_BIN_EXE_ExeViewer")]);
     assert!(output.status.success(), "{:?}", output);

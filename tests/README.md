@@ -4,7 +4,9 @@ The supported diagnostic test platform is Linux x86-64 with glibc. Install a Rus
 stable toolchain, GCC and Python 3. Fixtures need `/lib64/ld-linux-x86-64.so.2`.
 They compile their own small libraries and use temporary directories; target code
 is only executed in explicit trace/loader-oracle tests using trusted fixtures.
-`format_cli.rs` builds synthetic PE and Mach-O images and does not execute them.
+`format_cli.rs` builds synthetic PE and Mach-O images and also inspects the committed
+`tests/fixtures/hello.exe` and `tests/fixtures/hello-macos` programs. These fixtures are
+never executed.
 
 ## Run locally
 
@@ -29,7 +31,7 @@ python3 tests/regression_scenarios.py target/debug/ExeViewer \
 | Suite | Cases | Purpose |
 | --- | --- | --- |
 | `report_cli.rs` | 6 | Legacy reporting, output streams, redirection, invalid input and terminal requirements |
-| `format_cli.rs` | 5 | Compatibility-layer inspection of PE/EXE via pelite and Mach-O/fat via schnauzer, incomplete diagnosis, truncated PE errors |
+| `format_cli.rs` | 6 | Compatibility-layer inspection of PE/EXE via pelite and Mach-O/fat via schnauzer, committed `hello.exe` and `hello-macos` fixtures, incomplete diagnosis, truncated PE errors |
 | `diagnose_scenarios.py` | 43 | Dependency search, RPATH/RUNPATH, versions, symbol providers, rootfs isolation, capture, comparison, repair and TUI; includes real glibc oracles |
 | `regression_scenarios.py` | 12 | Snapshot identity/schema/link drift, missing interpreter evidence, repair isolation and new dependencies, trace outcomes/provenance/size limits, corrupt ELF handling |
 
