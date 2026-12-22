@@ -2,8 +2,10 @@ name: ELF diagnostics
 
 on:
   push:
-    branches: [master]
+    branches: [dev]
   pull_request:
+    types: [opened, synchronize, reopened, edited, ready_for_review]
+  workflow_call:
   workflow_dispatch:
 
 permissions:
@@ -68,6 +70,16 @@ jobs:
       - uses: Swatinem/rust-cache@v2
         with:
           key: quality
+      - name: Check release PR source
+        if: github.event_name == 'pull_request' && github.base_ref == 'master'
+        env:
+          SOURCE: ${{ github.event.pull_request.head.repo.full_name }}
+        run: |
+          if [[ "$SOURCE" != "$GITHUB_REPOSITORY" || "$GITHUB_HEAD_REF" != dev ]]; then
+            echo "::error::Open changes against dev. Only dev can be promoted to master."
+            exit 1
+          fi
+          bash .github/scripts/release-version.sh
       - name: Check correctness lints
         shell: bash
         run: |
