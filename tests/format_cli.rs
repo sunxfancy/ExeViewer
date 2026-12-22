@@ -198,43 +198,146 @@ fn truncated_pe_and_unknown_files_fail_without_panic() {
     assert!(!String::from_utf8_lossy(&inspect.stderr).contains("panicked"));
 }
 
+fn fixture(name: &str) -> String {
+    format!("{}/tests/fixtures/{name}", env!("CARGO_MANIFEST_DIR"))
+}
+
+fn json_ok(args: &[&str]) -> serde_json::Value {
+    let output = run(args);
+    assert!(output.status.success(), "{:?}", output);
+    serde_json::from_slice(&output.stdout).unwrap()
+}
+
 #[test]
-fn committed_exe_and_macos_fixtures_can_be_inspected() {
-    let exe = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hello.exe");
-    let macho = concat!(env!("CARGO_MANIFEST_DIR"), "/tests/fixtures/hello-macos");
+fn committed_exe_fixture_is_a_pe_console_program() {
+    let bytes = fs::read(fixture("hello.exe")).unwrap();
+    assert!(bytes.starts_with(b"MZ"));
+    let pe_off = u32::from_le_bytes(bytes[0x3c..0x40].try_into().unwrap()) as usize;
+    assert_eq!(&bytes[pe_off..pe_off + 4], b"PE\0\0");
+}
 
-    let exe_text = run(&["inspect", exe]);
-    let exe_json = run(&["inspect", exe, "--format", "json"]);
-    let macho_text = run(&["inspect", macho]);
-    let macho_json = run(&["inspect", macho, "--format", "json"]);
-    assert!(exe_text.status.success(), "{:?}", exe_text);
-    assert!(macho_text.status.success(), "{:?}", macho_text);
+#[test]
+fn inspect_committed_exe_lists_dll_imports_and_functions() {
+    let path = fixture("hello.exe");
+    let text = run(&["inspect", &path]);
+    assert!(text.status.success(), "{:?}", text);
+    let stdout = String::from_utf8(text.stdout).unwrap();
+    assert!(stdout.contains("Parser: pelite"));
+    assert!(stdout.contains("KERNEL32.dll"));
+    assert!(stdout.contains("msvcrt.dll"));
+    assert!(stdout.contains("puts"));
+    assert!(stdout.contains(".text"));
+    assert!(stdout.contains("Compatibility: NOT ASSESSED"));
 
-    let exe_out = String::from_utf8(exe_text.stdout).unwrap();
-    assert!(exe_out.contains("Parser: pelite"));
-    assert!(exe_out.contains("KERNEL32.dll"));
-    assert!(exe_out.contains("puts"));
-
-    let macho_out = String::from_utf8(macho_text.stdout).unwrap();
-    assert!(macho_out.contains("Parser: schnauzer"));
-    assert!(macho_out.contains("/usr/lib/libSystem.B.dylib"));
-
-    let exe_value: serde_json::Value = serde_json::from_slice(&exe_json.stdout).unwrap();
-    assert_eq!(exe_value["format"], "pe");
-    assert_eq!(exe_value["parser"], "pelite");
-    assert!(exe_value["pe"]["imports"]
+    let value = json_ok(&["inspect", &path, "--format", "json"]);
+    assert_eq!(value["format"], "pe");
+    assert_eq!(value["parser"], "pelite");
+    assert_eq!(value["pe"]["kind"], "exe");
+    assert_eq!(value["pe"]["pe_format"], "pe32+");
+    assert_eq!(value["pe"]["machine_name"], "x86-64");
+    assert_eq!(value["pe"]["subsystem_name"], "windows-console");
+    let imports = value["pe"]["imports"].as_array().unwrap();
+    assert!(imports.iter().any(|name| name == "KERNEL32.dll"));
+    assert!(imports.iter().any(|name| name == "msvcrt.dll"));
+    let symbols = value["image"]["dependencies"]
         .as_array()
         .unwrap()
         .iter()
-        .any(|name| name == "KERNEL32.dll"));
+        .flat_map(|dep| dep["symbols"].as_array().unwrap())
+        .any(|symbol| symbol == "puts");
+    assert!(symbols);
+}
 
-    let macho_value: serde_json::Value = serde_json::from_slice(&macho_json.stdout).unwrap();
-    assert_eq!(macho_value["format"], "macho");
-    assert_eq!(macho_value["parser"], "schnauzer");
+#[test]
+fn report_committed_exe_matches_inspect_contract() {
+    let path = fixture("hello.exe");
+    let report = run(&["--report", &path]);
+    assert!(report.status.success(), "{:?}", report);
+    let stdout = String::from_utf8(report.stdout).unwrap();
+    assert!(stdout.contains("Parser: pelite"));
+    assert!(stdout.contains("KERNEL32.dll"));
+    assert!(stdout.contains("Compatibility: NOT ASSESSED"));
+    assert!(report.stderr.is_empty());
+}
+
+#[test]
+fn diagnose_committed_exe_is_incomplete() {
+    let path = fixture("hello.exe");
+    let output = run(&["diagnose", &path, "--format", "json"]);
+    assert_eq!(output.status.code(), Some(2), "{:?}", output);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["kind"], "diagnosis");
+    assert_eq!(report["format"], "pe");
+    assert_eq!(report["status"], "incomplete");
+    assert_eq!(report["diagnostics"][0]["rule_id"], "UNSUPPORTED_LOADER");
+    let evidence = report["diagnostics"][0]["evidence"].as_array().unwrap();
+    assert!(evidence
+        .iter()
+        .any(|item| item.as_str().unwrap().contains("KERNEL32.dll")));
+}
+
+#[test]
+fn committed_macos_fixture_is_a_macho_executable() {
+    let bytes = fs::read(fixture("hello-macos")).unwrap();
+    assert_eq!(&bytes[..4], &[0xcf, 0xfa, 0xed, 0xfe]);
+}
+
+#[test]
+fn inspect_committed_macos_lists_libsystem_and_sections() {
+    let path = fixture("hello-macos");
+    let text = run(&["inspect", &path]);
+    assert!(text.status.success(), "{:?}", text);
+    let stdout = String::from_utf8(text.stdout).unwrap();
+    assert!(stdout.contains("Parser: schnauzer"));
+    assert!(stdout.contains("/usr/lib/libSystem.B.dylib"));
+    assert!(stdout.contains("__TEXT,__text"));
+    assert!(stdout.contains("Compatibility: NOT ASSESSED"));
+
+    let value = json_ok(&["inspect", &path, "--format", "json"]);
+    assert_eq!(value["format"], "macho");
+    assert_eq!(value["parser"], "schnauzer");
+    assert_eq!(value["macho"]["fat"], false);
+    assert_eq!(value["macho"]["slices"][0]["cpu"], "x86_64");
     assert_eq!(
-        macho_value["macho"]["slices"][0]["dylibs"][0]["name"],
+        value["macho"]["slices"][0]["dylibs"][0]["name"],
         "/usr/lib/libSystem.B.dylib"
     );
+    assert!(value["image"]["sections"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|section| section["name"] == "__TEXT,__text"));
+    assert!(value["image"]["symbols"].as_array().unwrap().len() > 0);
+}
+
+#[test]
+fn report_committed_macos_matches_inspect_contract() {
+    let path = fixture("hello-macos");
+    let report = run(&["--report", &path]);
+    assert!(report.status.success(), "{:?}", report);
+    let stdout = String::from_utf8(report.stdout).unwrap();
+    assert!(stdout.contains("Parser: schnauzer"));
+    assert!(stdout.contains("/usr/lib/libSystem.B.dylib"));
+    assert!(stdout.contains("Compatibility: NOT ASSESSED"));
+    assert!(report.stderr.is_empty());
+}
+
+#[test]
+fn diagnose_committed_macos_is_incomplete() {
+    let path = fixture("hello-macos");
+    let output = run(&["diagnose", &path, "--format", "json"]);
+    assert_eq!(output.status.code(), Some(2), "{:?}", output);
+    let report: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(report["kind"], "diagnosis");
+    assert_eq!(report["format"], "macho");
+    assert_eq!(report["status"], "incomplete");
+    assert_eq!(report["diagnostics"][0]["rule_id"], "UNSUPPORTED_LOADER");
+    let evidence = report["diagnostics"][0]["evidence"].as_array().unwrap();
+    assert!(evidence.iter().any(|item| {
+        item.as_str()
+            .unwrap()
+            .contains("/usr/lib/libSystem.B.dylib")
+    }));
 }
 
 #[test]
