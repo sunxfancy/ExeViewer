@@ -41,6 +41,9 @@ pub fn run(args: &DiagnoseArgs) -> Result<(Value, i32), String> {
         return Err("expected schema_version 1 diagnosis_overrides".into());
     }
     let before = super::cli::report_for(args)?;
+    if before.format != "elf" {
+        return Err("repair verification currently requires a Linux ELF artifact".into());
+    }
     if plan.cwd.as_ref().is_some_and(|p| !p.starts_with('/'))
         || plan
             .default_paths

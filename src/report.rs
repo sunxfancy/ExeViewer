@@ -21,13 +21,29 @@ fn resolve(path: &Path) -> io::Result<PathBuf> {
             }
         }
     }
-    Err(io::Error::new(io::ErrorKind::NotFound, "ELF file not found"))
+    Err(io::Error::new(io::ErrorKind::NotFound, "executable file not found"))
 }
 
 pub fn render(path: &Path) -> io::Result<String> {
     let path = resolve(path)?;
     let bytes = fs::read(&path)?;
-    let elf = ElfBytes::<AnyEndian>::minimal_parse(&bytes).map_err(invalid)?;
+    match crate::format::detect(&bytes) {
+        crate::format::Detected::Pe | crate::format::Detected::MachO => {
+            let image = crate::format::parse_foreign(&bytes).map_err(invalid)?;
+            return Ok(crate::format::inspection_text(&path, &image));
+        }
+        crate::format::Detected::Unknown => {
+            return Err(invalid(
+                "not a recognized executable: expected ELF, PE, or Mach-O",
+            ));
+        }
+        crate::format::Detected::Elf => {}
+    }
+    render_elf(&path, &bytes)
+}
+
+pub fn render_elf(path: &Path, bytes: &[u8]) -> io::Result<String> {
+    let elf = ElfBytes::<AnyEndian>::minimal_parse(bytes).map_err(invalid)?;
     let mut out = String::from("ExeViewer static ELF report\n");
     writeln!(out, "File: {:?}", path).unwrap();
     writeln!(out, "Size: {} bytes", bytes.len()).unwrap();

@@ -29,6 +29,7 @@ use strum::{Display, EnumIter, FromRepr, IntoEnumIterator};
 mod deps;
 mod elf;
 mod empty;
+mod format;
 mod plt;
 mod section;
 mod summary;
@@ -44,7 +45,7 @@ use section::SectionPage;
 use summary::SummaryPage;
 use symbol::SymbolPage;
 
-/// Inspect Linux ELF files and their declared runtime requirements
+/// Inspect ELF, PE/EXE and Mach-O files and their declared runtime requirements
 #[derive(Parser)]
 #[command(version, about, long_about = None)]
 struct Args {
@@ -332,7 +333,7 @@ fn main() -> io::Result<()> {
         std::process::exit(diagnose::cli::run(command));
     }
     let Some(file) = args.file else {
-        eprintln!("Provide an ELF file or a subcommand; see --help");
+        eprintln!("Provide an executable file or a subcommand; see --help");
         std::process::exit(2);
     };
     let use_report = args.report || (!args.interactive && !stdout().is_terminal());
@@ -347,6 +348,24 @@ fn main() -> io::Result<()> {
         return Err(io::Error::new(io::ErrorKind::InvalidInput, "Interactive mode requires a terminal; use --report"));
     }
     let (file_path, buffer) = utils::find_executable(&file)?;
+    match format::detect(&buffer) {
+        format::Detected::Elf => {}
+        format::Detected::Pe | format::Detected::MachO => {
+            let image = format::parse_foreign(&buffer)
+                .map_err(|error| io::Error::new(io::ErrorKind::InvalidData, error))?;
+            let text = format::inspection_text(&file_path, &image);
+            return match stdout().lock().write_all(text.as_bytes()) {
+                Err(error) if error.kind() == io::ErrorKind::BrokenPipe => Ok(()),
+                other => other,
+            };
+        }
+        format::Detected::Unknown => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidData,
+                "not a recognized executable: expected ELF, PE, or Mach-O",
+            ));
+        }
+    }
 
     let file_hash = {
         let mut hasher = Sha256::new();
