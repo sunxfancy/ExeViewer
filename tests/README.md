@@ -47,7 +47,7 @@ or seed/index; re-run the named test to reproduce it. Tests do not depend on ord
 
 ## CI
 
-Pull requests, pushes to `master`, and manual dispatch run:
+Pull requests, pushes to `dev`, merged `dev` → `master` release PRs and manual dispatch run:
 
 - Ubuntu 22.04 and 24.04 × debug and release (four jobs), with fail-fast disabled.
 - All diagnostic, report and multi-format test cases, plus the README end-to-end demo, in each matrix job.
