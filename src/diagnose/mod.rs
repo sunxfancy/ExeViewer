@@ -61,6 +61,13 @@ pub struct Report {
     pub diagnostics: Vec<Diagnostic>,
     #[serde(default)]
     pub bindings: Vec<bindings::Binding>,
+    #[serde(default = "default_format")]
+    pub format: String,
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub image: Option<serde_json::Value>,
+}
+fn default_format() -> String {
+    "elf".into()
 }
 impl Report {
     pub fn exit_code(&self) -> i32 {
@@ -100,7 +107,7 @@ impl Report {
     }
     pub fn text(&self) -> String {
         use std::fmt::Write;
-        let mut s=format!("ExeViewer compatibility diagnosis\nStatus: {}\nArtifact: {:?}\nTarget root: {:?}\nScope: {}\n",self.status,self.artifact,self.environment.rootfs,self.scope.join(", "));
+        let mut s=format!("ExeViewer compatibility diagnosis\nStatus: {}\nFormat: {}\nArtifact: {:?}\nTarget root: {:?}\nScope: {}\n",self.status,self.format,self.artifact,self.environment.rootfs,self.scope.join(", "));
         for d in &self.diagnostics {
             writeln!(
                 s,
@@ -152,6 +159,18 @@ fn paths(value: &str, origin: &str, source: &str) -> Result<Vec<(String, String)
         .map(|p| Ok((expand(p, origin)?, source.into())))
         .collect()
 }
+fn parse_kernel_release(release: &str) -> Option<[u32; 3]> {
+    let mut fields = release.split(['.', '-']);
+    let component = |field: &str| {
+        let digits: String = field.chars().take_while(|c| c.is_ascii_digit()).collect();
+        digits.parse().ok()
+    };
+    Some([
+        component(fields.next()?)?,
+        component(fields.next()?)?,
+        fields.next().map(component).unwrap_or(Some(0))?,
+    ])
+}
 fn origin(path: &str) -> String {
     Path::new(path)
         .parent()
@@ -160,12 +179,78 @@ fn origin(path: &str) -> String {
         .into()
 }
 
+fn diagnose_foreign(
+    input: &Path,
+    env: Environment,
+    image: crate::format::ForeignImage,
+) -> Report {
+    let format = crate::format::format_name(&image).to_string();
+    let libraries = crate::format::declared_libraries(&image);
+    let sha256 = crate::format::sha256(&image).to_string();
+    let artifact = input.to_string_lossy().into_owned();
+    let scope = match &image {
+        crate::format::ForeignImage::Pe { .. } => {
+            "PE/EXE static declarations; Windows loader compatibility is not assessed".into()
+        }
+        crate::format::ForeignImage::Macho { .. } => {
+            "Mach-O static declarations; dyld compatibility is not assessed".into()
+        }
+    };
+    let mut report = Report {
+        schema_version: 1,
+        kind: "diagnosis".into(),
+        artifact: artifact.clone(),
+        environment: env,
+        status: "incomplete".into(),
+        scope: vec![scope],
+        limitations: vec![
+            "Static inspection lists declared libraries only. It does not prove that a target Windows or Apple environment can load the image.".into(),
+            "Known-folder, API-set, SxS, dyld shared cache, @rpath/@loader_path/@executable_path expansion and delay-load/runtime binding are outside this release.".into(),
+        ],
+        objects: vec![],
+        dependencies: vec![],
+        diagnostics: vec![],
+        bindings: vec![],
+        format: format.clone(),
+        image: Some(serde_json::to_value(&image).unwrap()),
+    };
+    report.issue(
+        "UNSUPPORTED_LOADER",
+        "unknown",
+        &artifact,
+        &[artifact.clone()],
+        format!(
+            "{format} image SHA-256 {sha256}; compatibility diagnosis currently models Linux ELF64 glibc startup only"
+        ),
+        libraries
+            .iter()
+            .map(|name| format!("declared library: {name}"))
+            .collect(),
+        "Use inspect for static PE or Mach-O metadata. Do not treat this result as a compatibility pass or failure.",
+    );
+    report
+}
+
 pub fn diagnose(
     input: &Path,
     target_path: Option<&str>,
     env: Environment,
 ) -> Result<Report, String> {
-    let main = elf_info::read(input)?;
+    let bytes = fs::read(input).map_err(|e| e.to_string())?;
+    match crate::format::detect(&bytes) {
+        crate::format::Detected::Pe | crate::format::Detected::MachO => {
+            return Ok(diagnose_foreign(
+                input,
+                env,
+                crate::format::parse_foreign(&bytes)?,
+            ));
+        }
+        crate::format::Detected::Unknown => {
+            return Err("not a recognized executable: expected ELF, PE, or Mach-O".into());
+        }
+        crate::format::Detected::Elf => {}
+    }
+    let main = elf_info::parse_bytes(bytes)?;
     let logical = target_path.map(|v| env.absolute(v)).unwrap_or_else(|| {
         let full = fs::canonicalize(input).unwrap_or_else(|_| input.to_path_buf());
         if full.starts_with(&env.rootfs) {
@@ -177,7 +262,7 @@ pub fn diagnose(
             )
         }
     });
-    let mut report=Report{schema_version:1,kind:"diagnosis".into(),artifact:input.to_string_lossy().into(),environment:env.clone(),status:String::new(),scope:vec!["Linux ELF64 x86-64 glibc startup dependency and symbol requirements".into()],limitations:vec!["Static startup model; does not prove program execution, ABI semantics, CPU instruction or kernel compatibility.".into(),"dlopen, separate namespaces, IFUNC execution and lazy-binding execution paths require runtime observation.".into(),"Default directories are explicit model inputs; use --default-path to match the target loader build. $LIB/$PLATFORM and CPU hwcaps require target-specific evidence.".into()],objects:vec![Object{path:logical.clone(),chain:vec![logical.clone()],elf:main.clone()}],dependencies:vec![],diagnostics:vec![],bindings:vec![]};
+    let mut report=Report{schema_version:1,kind:"diagnosis".into(),artifact:input.to_string_lossy().into(),environment:env.clone(),status:String::new(),scope:vec!["Linux ELF64 x86-64 glibc startup dependency and symbol requirements".into()],limitations:vec!["Static startup model; does not prove program execution, ABI semantics, CPU instruction or kernel compatibility.".into(),"dlopen, separate namespaces, IFUNC execution and lazy-binding execution paths require runtime observation.".into(),"Default directories are explicit model inputs; use --default-path to match the target loader build. $LIB/$PLATFORM and CPU hwcaps require target-specific evidence.".into()],objects:vec![Object{path:logical.clone(),chain:vec![logical.clone()],elf:main.clone()}],dependencies:vec![],diagnostics:vec![],bindings:vec![],format:"elf".into(),image:None};
     if !env.loader_settings.is_empty() {
         report.issue("LOADER_SETTINGS_UNKNOWN", "unknown", &logical, &[logical.clone()],
             "Additional loader environment settings are recorded but not modeled".into(),
@@ -510,14 +595,7 @@ fn finish(mut r: Report) -> Result<Report, String> {
             }
         }
         if let Some(required) = o.elf.minimum_kernel {
-            let target = r.environment.kernel_release.as_deref().and_then(|s| {
-                let mut fields = s.split(['.', '-']);
-                Some([
-                    fields.next()?.parse::<u32>().ok()?,
-                    fields.next()?.parse::<u32>().ok()?,
-                    fields.next().unwrap_or("0").parse::<u32>().ok()?,
-                ])
-            });
+            let target = r.environment.kernel_release.as_deref().and_then(parse_kernel_release);
             match target {
                 Some(target) if target < required => r.issue(
                     "KERNEL_REQUIREMENT",

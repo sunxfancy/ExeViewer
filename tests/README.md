@@ -4,6 +4,7 @@ The supported diagnostic test platform is Linux x86-64 with glibc. Install a Rus
 stable toolchain, GCC and Python 3. Fixtures need `/lib64/ld-linux-x86-64.so.2`.
 They compile their own small libraries and use temporary directories; target code
 is only executed in explicit trace/loader-oracle tests using trusted fixtures.
+`format_cli.rs` builds synthetic PE and Mach-O images and does not execute them.
 
 ## Run locally
 
@@ -28,6 +29,7 @@ python3 tests/regression_scenarios.py target/debug/ExeViewer \
 | Suite | Cases | Purpose |
 | --- | --- | --- |
 | `report_cli.rs` | 6 | Legacy reporting, output streams, redirection, invalid input and terminal requirements |
+| `format_cli.rs` | 5 | PE/EXE and Mach-O/fat static inspection, incomplete diagnosis, truncated PE errors |
 | `diagnose_scenarios.py` | 43 | Dependency search, RPATH/RUNPATH, versions, symbol providers, rootfs isolation, capture, comparison, repair and TUI; includes real glibc oracles |
 | `regression_scenarios.py` | 12 | Snapshot identity/schema/link drift, missing interpreter evidence, repair isolation and new dependencies, trace outcomes/provenance/size limits, corrupt ELF handling |
 
@@ -45,7 +47,7 @@ or seed/index; re-run the named test to reproduce it. Tests do not depend on ord
 Pull requests, pushes to `master`, and manual dispatch run:
 
 - Ubuntu 22.04 and 24.04 × debug and release (four jobs), with fail-fast disabled.
-- All 61 test cases and the README end-to-end demo in each matrix job.
+- All diagnostic, report and multi-format test cases, plus the README end-to-end demo, in each matrix job.
 - A separate Clippy correctness gate and local documentation/image-link checks.
 - Test/lint logs and generated demo reports uploaded for seven days, including on failure.
 

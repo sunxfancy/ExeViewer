@@ -87,6 +87,9 @@ impl Reader {
 pub fn read(path: &Path) -> Result<ElfInfo, String> {
     parse(fs::read(path).map_err(|e| e.to_string())?)
 }
+pub fn parse_bytes(data: Vec<u8>) -> Result<ElfInfo, String> {
+    parse(data)
+}
 fn parse(data: Vec<u8>) -> Result<ElfInfo, String> {
     let mut r = Reader {
         data,

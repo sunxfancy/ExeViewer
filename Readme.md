@@ -1,8 +1,9 @@
 # ExeViewer
 
-**Explain why a Linux executable or shared library built in one environment fails in another.**
+**Inspect ELF, Windows PE/EXE and Apple Mach-O files, and explain why a Linux ELF built in one environment fails in another.**
 
-ExeViewer helps Linux developers follow the evidence from ELF requirements to library
+ExeViewer reads declared metadata from Linux ELF, PE/EXE/DLL and Mach-O/universal
+binaries. Compatibility diagnosis still follows Linux ELF requirements through library
 searches, selected dependencies, symbol providers, and compatibility failures. It offers
 non-interactive text/JSON commands and an optional terminal interface.
 
@@ -11,8 +12,11 @@ non-interactive text/JSON commands and an optional terminal interface.
 - What changed between A and B: search configuration, library contents, or symbol versions?
 - Does a proposed library/path change remove the diagnosed blockers or introduce new ones?
 
-**Current scope:** Linux ELF64 little-endian, x86-64, glibc startup analysis. Unsupported
-rules and insufficient evidence are reported as **incomplete**, not as compatibility.
+**Current scope:** static inspection covers ELF, PE32/PE32+ (EXE/DLL) and Mach-O,
+including universal/fat containers. Compatibility diagnosis remains Linux ELF64
+little-endian, x86-64, glibc startup analysis. PE and Mach-O files can be inspected;
+`diagnose` reports them as **incomplete** rather than compatible. Unsupported ELF
+rules and insufficient evidence are also reported as **incomplete**, not as compatibility.
 Static checks do not prove successful execution or full ABI compatibility.
 
 ## See the diagnosis workflow
@@ -58,6 +62,10 @@ cargo install --path . --locked
 # Inspect this machine's /bin/ls without running it
 ExeViewer diagnose /bin/ls
 
+# Static PE or Mach-O metadata, without claiming compatibility
+ExeViewer inspect ./app.exe
+ExeViewer inspect ./App --format json
+
 # Build the fixtures and reproduce all three demo results
 # Choose a work directory that does not already exist.
 python3 docs/demo/run.py --binary "$(command -v ExeViewer)" \
@@ -71,7 +79,7 @@ For a local development build, use `cargo build --locked`; the binary is
 
 | Command | What it answers |
 | --- | --- |
-| `inspect FILE` | What metadata, dependencies, symbols, and versions does this ELF declare? |
+| `inspect FILE` | What metadata and declared libraries does this ELF, PE or Mach-O image declare? |
 | `diagnose FILE` | What does the supported startup model resolve, and which requirements fail? |
 | `env capture FILE --output env.json` | Which environment inputs and file evidence should be preserved for this artifact? |
 | `compare --env-a a.json --env-b b.json --explain` | Which recorded differences explain new failures? |
@@ -155,10 +163,15 @@ For `diagnose` and static repair verification:
 
 `compare`, `trace`, and `inspect` have their own [documented exit-code contracts](docs/cli.md).
 
-Supported analysis includes recursive startup dependencies, search attempts, RPATH/RUNPATH,
+Supported ELF analysis includes recursive startup dependencies, search attempts, RPATH/RUNPATH,
 supported glibc cache entries, symbol/version requirements, modeled symbol provider order,
 and declared GNU CPU/kernel requirements. Root-cause explanations preserve both sides' evidence;
 ambiguous cases remain unexplained.
+
+`inspect` and `--report` also read PE32/PE32+ EXE/DLL files and Mach-O thin or universal
+binaries, including declared imports, delay-load DLLs, dylibs, RPATH, UUID and minimum OS.
+Those formats are identified during diagnosis and reported as incomplete until a Windows
+or dyld loader model exists.
 
 Full plugin/`dlopen` scopes, separate namespaces, IFUNC implementation selection, deep C++ ABI,
 actual instruction/system-call requirements, musl, and other architectures remain outside
@@ -175,6 +188,8 @@ ExeViewer --report ./app                # Lightweight metadata inventory
 The existing interactive viewer remains available alongside the new diagnosis workflow.
 It provides ELF metadata, section headers, dynamic symbols, PLT information, and
 text-section disassembly. These inspection features have not been removed.
+For PE and Mach-O files, `--interactive` prints the same static inspection as `--report`,
+because the section and disassembly pages remain ELF-specific.
 Metadata inspection alone does not assess compatibility.
 
 The original screenshots below show the ELF inspection interface:

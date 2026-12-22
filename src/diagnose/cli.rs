@@ -21,7 +21,7 @@ pub enum Commands {
     },
     /// Diagnose static startup compatibility against a target filesystem
     Diagnose(DiagnoseArgs),
-    /// Print ELF metadata and declared symbol/version requirements without execution
+    /// Print ELF, PE or Mach-O metadata and declared library requirements without execution
     Inspect {
         file: PathBuf,
         #[arg(long, value_enum, default_value = "text")]
@@ -174,17 +174,36 @@ fn execute(command: Commands) -> Result<i32, String> {
             )
         }
         Commands::Inspect { file, format } => {
-            let elf = super::elf_info::read(&file)?;
-            output(
-                &if matches!(format, Format::Json) {
-                    json(
-                        &serde_json::json!({"schema_version":1,"kind":"inspection","file":file,"compatibility":"not_assessed","elf":elf}),
-                    )?
-                } else {
-                    format!("ExeViewer static ELF inspection\nFile: {:?}\nSHA-256: {}\nMachine: {}\nELF type: {}\nInterpreter: {:?}\nSONAME: {:?}\nNEEDED: {:?}\nRPATH: {:?}\nRUNPATH: {:?}\nRequired ISA level: {:?}\nMinimum kernel: {:?}\nVersion requirements:\n{}\nVersion definitions: {:?}\nDynamic symbols: {} (use --format json for individual symbols)\nNotes: {:?}\nCompatibility: NOT ASSESSED\n", file, elf.sha256, elf.machine, elf.elf_type, elf.interpreter, elf.soname, elf.needed, elf.rpath, elf.runpath, elf.required_isa_level, elf.minimum_kernel, json(&elf.versions_needed)?, elf.versions_defined, elf.symbols.len(), elf.notes)
-                },
-                0,
-            )
+            let bytes = fs::read(&file).map_err(|e| e.to_string())?;
+            match crate::format::detect(&bytes) {
+                crate::format::Detected::Pe | crate::format::Detected::MachO => {
+                    let image = crate::format::parse_foreign(&bytes)?;
+                    output(
+                        &if matches!(format, Format::Json) {
+                            json(&crate::format::inspection_json(&file, &image))?
+                        } else {
+                            crate::format::inspection_text(&file, &image)
+                        },
+                        0,
+                    )
+                }
+                crate::format::Detected::Unknown => {
+                    Err("not a recognized executable: expected ELF, PE, or Mach-O".into())
+                }
+                crate::format::Detected::Elf => {
+                    let elf = super::elf_info::parse_bytes(bytes)?;
+                    output(
+                        &if matches!(format, Format::Json) {
+                            json(
+                                &serde_json::json!({"schema_version":1,"kind":"inspection","file":file,"compatibility":"not_assessed","format":"elf","elf":elf}),
+                            )?
+                        } else {
+                            format!("ExeViewer static ELF inspection\nFile: {:?}\nSHA-256: {}\nMachine: {}\nELF type: {}\nInterpreter: {:?}\nSONAME: {:?}\nNEEDED: {:?}\nRPATH: {:?}\nRUNPATH: {:?}\nRequired ISA level: {:?}\nMinimum kernel: {:?}\nVersion requirements:\n{}\nVersion definitions: {:?}\nDynamic symbols: {} (use --format json for individual symbols)\nNotes: {:?}\nCompatibility: NOT ASSESSED\n", file, elf.sha256, elf.machine, elf.elf_type, elf.interpreter, elf.soname, elf.needed, elf.rpath, elf.runpath, elf.required_isa_level, elf.minimum_kernel, json(&elf.versions_needed)?, elf.versions_defined, elf.symbols.len(), elf.notes)
+                        },
+                        0,
+                    )
+                }
+            }
         }
         Commands::Compare {
             env_a,
@@ -204,6 +223,9 @@ fn execute(command: Commands) -> Result<i32, String> {
                 || b.kind != "diagnosis"
             {
                 return Err("expected schema_version 1 diagnosis reports".into());
+            }
+            if a.format != "elf" || b.format != "elf" {
+                return Err("comparison currently requires Linux ELF diagnosis reports".into());
             }
             let first_a = a.objects.first().ok_or("A report has no artifact")?;
             let first_b = b.objects.first().ok_or("B report has no artifact")?;

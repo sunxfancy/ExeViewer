@@ -46,6 +46,9 @@ fn evidence(env: &Environment, path: &str) -> Result<FileEvidence, String> {
     }
 }
 pub fn capture(r: &Report, explicit_defaults: bool) -> Result<Snapshot, String> {
+    if r.format != "elf" {
+        return Err("environment capture currently requires a Linux ELF artifact".into());
+    }
     let main = r.objects.first().ok_or("empty diagnosis")?;
     let mut paths: BTreeSet<String> = r.objects.iter().skip(1).map(|o| o.path.clone()).collect();
     paths.extend(main.elf.interpreter.iter().cloned());
