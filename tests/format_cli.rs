@@ -341,6 +341,192 @@ fn diagnose_committed_macos_is_incomplete() {
 }
 
 #[test]
+fn inspect_committed_dll_reports_exports_and_imports() {
+    let path = fixture("hello.dll");
+    let value = json_ok(&["inspect", &path, "--format", "json"]);
+    assert_eq!(value["format"], "pe");
+    assert_eq!(value["parser"], "pelite");
+    assert_eq!(value["pe"]["kind"], "dll");
+    assert_eq!(value["pe"]["dll"], true);
+    assert_eq!(value["pe"]["export_name"], "hello.dll");
+    assert!(value["pe"]["imports"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .any(|name| name == "KERNEL32.dll"));
+}
+
+#[test]
+fn inspect_committed_fat_lists_both_architectures() {
+    let path = fixture("hello-macos-fat");
+    let text = run(&["inspect", &path]);
+    assert!(text.status.success(), "{:?}", text);
+    let stdout = String::from_utf8(text.stdout).unwrap();
+    assert!(stdout.contains("universal/fat"));
+    assert!(stdout.contains("Slice 0"));
+    assert!(stdout.contains("Slice 1"));
+
+    let value = json_ok(&["inspect", &path, "--format", "json"]);
+    assert_eq!(value["format"], "macho_fat");
+    assert_eq!(value["parser"], "schnauzer");
+    assert_eq!(value["macho"]["fat"], true);
+    let slices = value["macho"]["slices"].as_array().unwrap();
+    assert_eq!(slices.len(), 2);
+    let cpus: Vec<_> = slices.iter().map(|slice| slice["cpu"].as_str().unwrap()).collect();
+    assert!(cpus.contains(&"x86_64"));
+    assert!(cpus.contains(&"arm64"));
+    for slice in slices {
+        assert_eq!(slice["dylibs"][0]["name"], "/usr/lib/libSystem.B.dylib");
+    }
+}
+
+#[test]
+fn inspection_json_keeps_schema_and_does_not_claim_compatibility() {
+    for name in ["hello.exe", "hello.dll", "hello-macos", "hello-macos-fat"] {
+        let value = json_ok(&["inspect", &fixture(name), "--format", "json"]);
+        assert_eq!(value["schema_version"], 1, "{name}");
+        assert_eq!(value["kind"], "inspection", "{name}");
+        assert_eq!(value["compatibility"], "not_assessed", "{name}");
+        assert!(value["image"]["parser"].as_str().unwrap().len() > 0, "{name}");
+    }
+    let elf = json_ok(&["inspect", env!("CARGO_BIN_EXE_ExeViewer"), "--format", "json"]);
+    assert_eq!(elf["format"], "elf");
+    assert_eq!(elf["parser"], "elf");
+    assert_eq!(elf["compatibility"], "not_assessed");
+    assert!(elf["elf"]["needed"].as_array().unwrap().len() > 0);
+}
+
+#[test]
+fn redirected_inspect_of_foreign_fixtures_stays_plain_text() {
+    for name in ["hello.exe", "hello-macos"] {
+        let output = run(&["inspect", &fixture(name)]);
+        assert!(output.status.success(), "{:?}", output);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(!stdout.contains('\u{1b}'));
+        assert!(output.stderr.is_empty());
+    }
+}
+
+#[test]
+fn diagnose_text_for_foreign_fixtures_names_the_format() {
+    for (name, format) in [("hello.exe", "pe"), ("hello-macos", "macho")] {
+        let output = run(&["diagnose", &fixture(name)]);
+        assert_eq!(output.status.code(), Some(2), "{:?}", output);
+        let stdout = String::from_utf8(output.stdout).unwrap();
+        assert!(stdout.contains("Status: incomplete"));
+        assert!(stdout.contains(&format!("Format: {format}")));
+        assert!(stdout.contains("UNSUPPORTED_LOADER"));
+        assert!(!stdout.contains('\u{1b}'));
+    }
+}
+
+#[test]
+fn elf_only_workflows_reject_foreign_fixtures() {
+    let exe = fixture("hello.exe");
+    let capture = run(&[
+        "env",
+        "capture",
+        &exe,
+        "--output",
+        "/tmp/exeviewer-pe-env.json",
+        "--format",
+        "json",
+    ]);
+    assert_eq!(capture.status.code(), Some(2), "{:?}", capture);
+    let capture_err: serde_json::Value = serde_json::from_slice(&capture.stdout).unwrap();
+    assert!(capture_err["error"]
+        .as_str()
+        .unwrap()
+        .contains("Linux ELF"));
+
+    let diagnosis = run(&["diagnose", &exe, "--format", "json"]);
+    let report_path = write_temp("pe-diagnosis.json", &diagnosis.stdout);
+    let compare = run(&[
+        "compare",
+        "--env-a",
+        report_path.to_str().unwrap(),
+        "--env-b",
+        report_path.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    fs::remove_file(&report_path).unwrap();
+    assert_eq!(compare.status.code(), Some(2), "{:?}", compare);
+    let compare_err: serde_json::Value = serde_json::from_slice(&compare.stdout).unwrap();
+    assert!(compare_err["error"]
+        .as_str()
+        .unwrap()
+        .contains("Linux ELF"));
+
+    let plan = write_temp(
+        "pe-repair.json",
+        br#"{"schema_version":1,"kind":"diagnosis_overrides","replacements":[]}"#,
+    );
+    let repair_dir = std::env::temp_dir().join(format!("exeviewer-pe-repair-{}", std::process::id()));
+    let _ = fs::remove_dir_all(&repair_dir);
+    let repair = run(&[
+        "diagnose",
+        &exe,
+        "--overrides",
+        plan.to_str().unwrap(),
+        "--verification-dir",
+        repair_dir.to_str().unwrap(),
+        "--format",
+        "json",
+    ]);
+    fs::remove_file(&plan).unwrap();
+    let _ = fs::remove_dir_all(&repair_dir);
+    assert_eq!(repair.status.code(), Some(2), "{:?}", repair);
+    let repair_err: serde_json::Value = serde_json::from_slice(&repair.stdout).unwrap();
+    assert!(repair_err["error"]
+        .as_str()
+        .unwrap()
+        .contains("Linux ELF"));
+}
+
+#[test]
+fn malformed_foreign_inputs_return_json_errors_without_panics() {
+    let cases: &[(&str, Vec<u8>)] = &[
+        ("mz-only.exe", {
+            let mut data = vec![0u8; 64];
+            data[..2].copy_from_slice(b"MZ");
+            data
+        }),
+        ("short.exe", b"MZ".to_vec()),
+        ("short.macho", vec![0xcf, 0xfa, 0xed, 0xfe]),
+        ("trunc.macho", fs::read(fixture("hello-macos")).unwrap()[..16].to_vec()),
+        ("class-file", {
+            let mut data = vec![0xca, 0xfe, 0xba, 0xbe, 0x00, 0x00, 0x00, 0x34];
+            data.extend_from_slice(&[0u8; 32]);
+            data
+        }),
+        ("trunc.fat", fs::read(fixture("hello-macos-fat")).unwrap()[..20].to_vec()),
+        ("unknown.bin", b"not-an-executable".to_vec()),
+    ];
+    for (name, bytes) in cases {
+        let path = write_temp(name, bytes);
+        for command in ["inspect", "diagnose"] {
+            let output = run(&[command, path.to_str().unwrap(), "--format", "json"]);
+            assert_eq!(output.status.code(), Some(2), "{name} {command} {:?}", output);
+            let value: serde_json::Value = serde_json::from_slice(&output.stdout)
+                .unwrap_or_else(|error| panic!("{name} {command} invalid json: {error} {:?}", output));
+            assert_eq!(value["kind"], "error", "{name} {command}");
+            assert_eq!(value["status"], "incomplete", "{name} {command}");
+            assert!(!String::from_utf8_lossy(&output.stderr).contains("panicked"), "{name} {command}");
+        }
+        fs::remove_file(&path).unwrap();
+    }
+}
+
+#[test]
+fn missing_foreign_path_is_an_error() {
+    let output = run(&["inspect", "tests/fixtures/does-not-exist.exe", "--format", "json"]);
+    assert_eq!(output.status.code(), Some(2));
+    let value: serde_json::Value = serde_json::from_slice(&output.stdout).unwrap();
+    assert_eq!(value["kind"], "error");
+}
+
+#[test]
 fn elf_inspect_still_reports_needed() {
     let output = run(&["inspect", env!("CARGO_BIN_EXE_ExeViewer")]);
     assert!(output.status.success(), "{:?}", output);
