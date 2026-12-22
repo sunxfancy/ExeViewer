@@ -29,7 +29,7 @@ python3 tests/regression_scenarios.py target/debug/ExeViewer \
 | Suite | Cases | Purpose |
 | --- | --- | --- |
 | `report_cli.rs` | 6 | Legacy reporting, output streams, redirection, invalid input and terminal requirements |
-| `format_cli.rs` | 5 | PE/EXE and Mach-O/fat static inspection, incomplete diagnosis, truncated PE errors |
+| `format_cli.rs` | 5 | Compatibility-layer inspection of PE/EXE via pelite and Mach-O/fat via schnauzer, incomplete diagnosis, truncated PE errors |
 | `diagnose_scenarios.py` | 43 | Dependency search, RPATH/RUNPATH, versions, symbol providers, rootfs isolation, capture, comparison, repair and TUI; includes real glibc oracles |
 | `regression_scenarios.py` | 12 | Snapshot identity/schema/link drift, missing interpreter evidence, repair isolation and new dependencies, trace outcomes/provenance/size limits, corrupt ELF handling |
 

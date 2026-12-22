@@ -39,7 +39,7 @@ ExeViewer --interactive ./app
 
 `diagnose`、`inspect`、`compare` 和 `trace` 默认直接输出文本；`--format json` 提供结构化结果，无需 TTY。旧的 `--report` 是静态概览，不能与子命令混用。`diagnose --interactive` 使用同一诊断报告提供结论、问题、搜索证据和环境四个终端页面；退出码仍反映诊断结论。该选项需要 TTY，且不能与 `--format` 同时指定。
 
-`inspect` 先识别文件格式。ELF JSON 继续包含动态符号与精确版本需求/定义，并增加 `format: "elf"`。PE JSON 包含机器类型、子系统、导入 DLL、延迟加载 DLL、导出名称和节区名。Mach-O JSON 包含 thin/fat 切片、CPU、文件类型、UUID、最低系统版本、dylib 和 RPATH。文本是面向人的概览。未知或损坏文件返回结构化错误。诊断解析 ELF 时从程序头、PT_LOAD/PT_DYNAMIC、动态哈希及重定位获取必要信息，不要求 `.symtab` 或节区表。旧 `--report` 对 ELF 保留更宽泛的基本查看能力，对 PE/Mach-O 输出与 `inspect` 相同的静态清单。ELF 诊断解析仍限定 ELF64 小端。
+`inspect` 先进入兼容层，再按格式调用对应解析库：ELF 使用 `elf`，PE/EXE 使用 `pelite`，Mach-O 使用 `schnauzer`。兼容层输出统一的 `image` 模型，包含架构、节区、符号和依赖；JSON 同时保留各格式的专用字段。ELF 仍附带原有动态符号与版本需求。文本是面向人的概览。未知或损坏文件返回结构化错误。ELF 诊断解析仍从程序头、PT_LOAD/PT_DYNAMIC、动态哈希及重定位获取必要信息，不要求 `.symtab` 或节区表，并限定 ELF64 小端。旧 `--report` 对 ELF 保留更宽泛的基本查看能力，对 PE/Mach-O 输出兼容层的静态清单。
 
 对 PE 或 Mach-O 运行 `diagnose` 会列出已声明库，并以 `UNSUPPORTED_LOADER` 将结果标为 incomplete（退出码 2）。这不是兼容性结论。Windows 加载器搜索、API set、SxS，以及 dyld 的 `@rpath`/`@loader_path` 展开和共享缓存解析尚未建模。`env capture`、修复复验和 `compare` 仍要求 Linux ELF 产物。
 

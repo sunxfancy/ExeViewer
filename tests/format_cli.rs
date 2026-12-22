@@ -53,8 +53,14 @@ fn pe64_with_import() -> Vec<u8> {
     data[sect + 12..sect + 16].copy_from_slice(&0x1000u32.to_le_bytes());
     data[sect + 16..sect + 20].copy_from_slice(&0x200u32.to_le_bytes());
     data[sect + 20..sect + 24].copy_from_slice(&0x200u32.to_le_bytes());
-    data[0x20c..0x210].copy_from_slice(&0x1040u32.to_le_bytes());
+    // pelite treats a descriptor as empty when FirstThunk is zero.
+    data[0x200..0x204].copy_from_slice(&0x1060u32.to_le_bytes()); // OriginalFirstThunk
+    data[0x20c..0x210].copy_from_slice(&0x1040u32.to_le_bytes()); // Name
+    data[0x210..0x214].copy_from_slice(&0x1070u32.to_le_bytes()); // FirstThunk
     data[0x240..0x24d].copy_from_slice(b"KERNEL32.dll\0");
+    data[0x260..0x268].copy_from_slice(&0x1080u64.to_le_bytes());
+    data[0x270..0x278].copy_from_slice(&0x1080u64.to_le_bytes());
+    data[0x282..0x28e].copy_from_slice(b"ExitProcess\0");
     data
 }
 
@@ -116,12 +122,16 @@ fn inspect_pe_lists_declared_imports() {
     let stdout = String::from_utf8(text.stdout).unwrap();
     assert!(stdout.contains("PE inspection"));
     assert!(stdout.contains("KERNEL32.dll"));
+    assert!(stdout.contains("ExitProcess"));
+    assert!(stdout.contains("Parser: pelite"));
     assert!(stdout.contains("Compatibility: NOT ASSESSED"));
     assert!(json.status.success(), "{:?}", json);
     let value: serde_json::Value = serde_json::from_slice(&json.stdout).unwrap();
     assert_eq!(value["format"], "pe");
+    assert_eq!(value["parser"], "pelite");
     assert_eq!(value["pe"]["imports"][0], "KERNEL32.dll");
     assert_eq!(value["pe"]["machine_name"], "x86-64");
+    assert_eq!(value["image"]["dependencies"][0]["symbols"][0], "ExitProcess");
     assert!(report.status.success(), "{:?}", report);
     assert!(String::from_utf8_lossy(&report.stdout).contains("KERNEL32.dll"));
 }
@@ -137,6 +147,7 @@ fn inspect_macho_and_fat_list_dylibs() {
     assert!(thin_json.status.success(), "{:?}", thin_json);
     let thin_value: serde_json::Value = serde_json::from_slice(&thin_json.stdout).unwrap();
     assert_eq!(thin_value["format"], "macho");
+    assert_eq!(thin_value["parser"], "schnauzer");
     assert_eq!(
         thin_value["macho"]["slices"][0]["dylibs"][0]["name"],
         "/usr/lib/libSystem.B.dylib"
@@ -193,5 +204,6 @@ fn elf_inspect_still_reports_needed() {
     assert!(output.status.success(), "{:?}", output);
     let text = String::from_utf8(output.stdout).unwrap();
     assert!(text.contains("ELF inspection"));
+    assert!(text.contains("Parser: elf"));
     assert!(text.contains("NEEDED:"));
 }

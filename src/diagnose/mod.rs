@@ -182,18 +182,21 @@ fn origin(path: &str) -> String {
 fn diagnose_foreign(
     input: &Path,
     env: Environment,
-    image: crate::format::ForeignImage,
+    image: crate::format::ParsedImage,
 ) -> Report {
     let format = crate::format::format_name(&image).to_string();
     let libraries = crate::format::declared_libraries(&image);
     let sha256 = crate::format::sha256(&image).to_string();
     let artifact = input.to_string_lossy().into_owned();
     let scope = match &image {
-        crate::format::ForeignImage::Pe { .. } => {
+        crate::format::ParsedImage::Pe { .. } => {
             "PE/EXE static declarations; Windows loader compatibility is not assessed".into()
         }
-        crate::format::ForeignImage::Macho { .. } => {
+        crate::format::ParsedImage::Macho { .. } => {
             "Mach-O static declarations; dyld compatibility is not assessed".into()
+        }
+        crate::format::ParsedImage::Elf { .. } => {
+            "ELF image opened through the compatibility layer".into()
         }
     };
     let mut report = Report {
@@ -239,11 +242,7 @@ pub fn diagnose(
     let bytes = fs::read(input).map_err(|e| e.to_string())?;
     match crate::format::detect(&bytes) {
         crate::format::Detected::Pe | crate::format::Detected::MachO => {
-            return Ok(diagnose_foreign(
-                input,
-                env,
-                crate::format::parse_foreign(&bytes)?,
-            ));
+            return Ok(diagnose_foreign(input, env, crate::format::open(&bytes)?));
         }
         crate::format::Detected::Unknown => {
             return Err("not a recognized executable: expected ELF, PE, or Mach-O".into());

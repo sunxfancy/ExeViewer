@@ -169,9 +169,11 @@ and declared GNU CPU/kernel requirements. Root-cause explanations preserve both 
 ambiguous cases remain unexplained.
 
 `inspect` and `--report` also read PE32/PE32+ EXE/DLL files and Mach-O thin or universal
-binaries, including declared imports, delay-load DLLs, dylibs, RPATH, UUID and minimum OS.
-Those formats are identified during diagnosis and reported as incomplete until a Windows
-or dyld loader model exists.
+binaries through a compatibility layer. ELF parsing uses the `elf` crate, PE parsing uses
+`pelite`, and Mach-O parsing uses `schnauzer`. The shared model lists architecture, sections,
+symbols and declared libraries, including PE import names and Mach-O dylibs, RPATH, UUID and
+minimum OS. Those formats are identified during diagnosis and reported as incomplete until a
+Windows or dyld loader model exists.
 
 Full plugin/`dlopen` scopes, separate namespaces, IFUNC implementation selection, deep C++ ABI,
 actual instruction/system-call requirements, musl, and other architectures remain outside

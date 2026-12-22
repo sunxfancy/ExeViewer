@@ -175,35 +175,17 @@ fn execute(command: Commands) -> Result<i32, String> {
         }
         Commands::Inspect { file, format } => {
             let bytes = fs::read(&file).map_err(|e| e.to_string())?;
-            match crate::format::detect(&bytes) {
-                crate::format::Detected::Pe | crate::format::Detected::MachO => {
-                    let image = crate::format::parse_foreign(&bytes)?;
-                    output(
-                        &if matches!(format, Format::Json) {
-                            json(&crate::format::inspection_json(&file, &image))?
-                        } else {
-                            crate::format::inspection_text(&file, &image)
-                        },
-                        0,
-                    )
-                }
-                crate::format::Detected::Unknown => {
-                    Err("not a recognized executable: expected ELF, PE, or Mach-O".into())
-                }
-                crate::format::Detected::Elf => {
-                    let elf = super::elf_info::parse_bytes(bytes)?;
-                    output(
-                        &if matches!(format, Format::Json) {
-                            json(
-                                &serde_json::json!({"schema_version":1,"kind":"inspection","file":file,"compatibility":"not_assessed","format":"elf","elf":elf}),
-                            )?
-                        } else {
-                            format!("ExeViewer static ELF inspection\nFile: {:?}\nSHA-256: {}\nMachine: {}\nELF type: {}\nInterpreter: {:?}\nSONAME: {:?}\nNEEDED: {:?}\nRPATH: {:?}\nRUNPATH: {:?}\nRequired ISA level: {:?}\nMinimum kernel: {:?}\nVersion requirements:\n{}\nVersion definitions: {:?}\nDynamic symbols: {} (use --format json for individual symbols)\nNotes: {:?}\nCompatibility: NOT ASSESSED\n", file, elf.sha256, elf.machine, elf.elf_type, elf.interpreter, elf.soname, elf.needed, elf.rpath, elf.runpath, elf.required_isa_level, elf.minimum_kernel, json(&elf.versions_needed)?, elf.versions_defined, elf.symbols.len(), elf.notes)
-                        },
-                        0,
-                    )
-                }
-            }
+            let image = crate::format::open(&bytes)?;
+            output(
+                &if matches!(format, Format::Json) {
+                    json(&crate::format::inspection_json(&file, &image))?
+                } else if let crate::format::ParsedImage::Elf { diagnosis: elf, .. } = &image {
+                    format!("ExeViewer static ELF inspection\nFile: {:?}\nSHA-256: {}\nParser: {}\nMachine: {}\nELF type: {}\nInterpreter: {:?}\nSONAME: {:?}\nNEEDED: {:?}\nRPATH: {:?}\nRUNPATH: {:?}\nRequired ISA level: {:?}\nMinimum kernel: {:?}\nVersion requirements:\n{}\nVersion definitions: {:?}\nDynamic symbols: {} (use --format json for individual symbols)\nSections: {}\nNotes: {:?}\nCompatibility: NOT ASSESSED\n", file, elf.sha256, crate::format::parser_name(&image), elf.machine, elf.elf_type, elf.interpreter, elf.soname, elf.needed, elf.rpath, elf.runpath, elf.required_isa_level, elf.minimum_kernel, json(&elf.versions_needed)?, elf.versions_defined, elf.symbols.len(), image.model().sections.len(), elf.notes)
+                } else {
+                    crate::format::inspection_text(&file, &image)
+                },
+                0,
+            )
         }
         Commands::Compare {
             env_a,
