@@ -4,9 +4,9 @@ The supported diagnostic test platform is Linux x86-64 with glibc. Install a Rus
 stable toolchain, GCC and Python 3. Fixtures need `/lib64/ld-linux-x86-64.so.2`.
 They compile their own small libraries and use temporary directories; target code
 is only executed in explicit trace/loader-oracle tests using trusted fixtures.
-`format_cli.rs` builds synthetic PE and Mach-O images and also inspects the committed
-`tests/fixtures/hello.exe` and `tests/fixtures/hello-macos` programs. These fixtures are
-never executed.
+`format_cli.rs` and `format_regression.rs` inspect committed PE, DLL, Mach-O and
+universal fixtures. These fixtures are never executed. Truncation and seeded
+mutations must return structured JSON without panicking.
 
 ## Run locally
 
@@ -31,7 +31,8 @@ python3 tests/regression_scenarios.py target/debug/ExeViewer \
 | Suite | Cases | Purpose |
 | --- | --- | --- |
 | `report_cli.rs` | 6 | Legacy reporting, output streams, redirection, invalid input and terminal requirements |
-| `format_cli.rs` | 13 | Compatibility-layer inspection of PE/EXE via pelite and Mach-O/fat via schnauzer; committed `hello.exe` and `hello-macos` cover magic, inspect, `--report` and incomplete diagnosis; truncated PE errors |
+| `format_cli.rs` | 21 | Compatibility-layer inspection of PE/EXE/DLL and Mach-O/fat; committed fixtures cover magic, inspect, `--report`, incomplete diagnosis and ELF-only workflow rejection |
+| `format_regression.rs` | 2 | Truncated prefixes and seeded mutations of the committed PE and Mach-O fixtures |
 | `diagnose_scenarios.py` | 43 | Dependency search, RPATH/RUNPATH, versions, symbol providers, rootfs isolation, capture, comparison, repair and TUI; includes real glibc oracles |
 | `regression_scenarios.py` | 12 | Snapshot identity/schema/link drift, missing interpreter evidence, repair isolation and new dependencies, trace outcomes/provenance/size limits, corrupt ELF handling |
 

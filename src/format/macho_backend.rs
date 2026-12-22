@@ -14,6 +14,8 @@ impl FormatParser for MachoBackend {
     }
 
     fn parse(&self, data: &[u8]) -> Result<ParsedImage, String> {
+        // schnauzer unwraps truncated fat tables; reject those before parsing.
+        validate_container(data)?;
         // schnauzer's public parser reads from a filesystem path.
         let path = spill(data)?;
         let parsed = catch_unwind(AssertUnwindSafe(|| parse_path(&path, data, self.parser_name())))
@@ -21,6 +23,102 @@ impl FormatParser for MachoBackend {
         let _ = fs::remove_file(&path);
         parsed
     }
+}
+
+fn validate_container(data: &[u8]) -> Result<(), String> {
+    if data.len() < 8 {
+        return Err("truncated Mach-O data".into());
+    }
+    let magic = u32::from_be_bytes(data[..4].try_into().unwrap());
+    let (fat, sixty_four, le) = match magic {
+        0xcafebabe => (true, false, false),
+        0xbebafeca => (true, false, true),
+        0xcafebabf => (true, true, false),
+        0xbfbafeca => (true, true, true),
+        0xfeedface | 0xcefaedfe | 0xfeedfacf | 0xcffaedfe => (false, false, false),
+        _ => return Err("not a Mach-O image".into()),
+    };
+    if !fat {
+        return validate_thin(data, 0, data.len() as u64);
+    }
+    let nfat = u32::from_be_bytes(data[4..8].try_into().unwrap());
+    let nfat = if le { nfat.swap_bytes() } else { nfat } as usize;
+    if nfat == 0 || nfat > 32 {
+        return Err("invalid Mach-O fat architecture count".into());
+    }
+    let entry = if sixty_four { 32 } else { 20 };
+    let table_end = 8usize
+        .checked_add(nfat.checked_mul(entry).ok_or("fat table overflow")?)
+        .ok_or("fat table overflow")?;
+    if data.len() < table_end {
+        return Err("truncated Mach-O fat header".into());
+    }
+    for index in 0..nfat {
+        let base = 8 + index * entry;
+        let (offset, size) = if sixty_four {
+            let offset = read_u64(&data[base + 8..base + 16], le);
+            let size = read_u64(&data[base + 16..base + 24], le);
+            (offset, size)
+        } else {
+            let offset = read_u32(&data[base + 8..base + 12], le) as u64;
+            let size = read_u32(&data[base + 12..base + 16], le) as u64;
+            (offset, size)
+        };
+        let start = usize::try_from(offset).map_err(|_| "fat slice offset overflow")?;
+        let len = usize::try_from(size).map_err(|_| "fat slice size overflow")?;
+        let end = start.checked_add(len).ok_or("fat slice range overflow")?;
+        if end > data.len() || len < 4 {
+            return Err("fat slice exceeds file size".into());
+        }
+        let slice_magic = u32::from_be_bytes(data[start..start + 4].try_into().unwrap());
+        if !matches!(
+            slice_magic,
+            0xfeedface | 0xcefaedfe | 0xfeedfacf | 0xcffaedfe
+        ) {
+            return Err("fat slice is not a Mach-O image".into());
+        }
+        validate_thin(data, offset, size)?;
+    }
+    Ok(())
+}
+
+fn validate_thin(data: &[u8], offset: u64, size: u64) -> Result<(), String> {
+    let start = usize::try_from(offset).map_err(|_| "Mach-O offset overflow")?;
+    let len = usize::try_from(size).map_err(|_| "Mach-O size overflow")?;
+    let end = start.checked_add(len).ok_or("Mach-O range overflow")?;
+    let slice = data.get(start..end).ok_or("truncated Mach-O image")?;
+    if slice.len() < 28 {
+        return Err("truncated Mach-O header".into());
+    }
+    let magic = u32::from_be_bytes(slice[..4].try_into().unwrap());
+    let (le, header) = match magic {
+        0xfeedface => (false, 28usize),
+        0xcefaedfe => (true, 28),
+        0xfeedfacf => (false, 32),
+        0xcffaedfe => (true, 32),
+        _ => return Err("not a Mach-O image".into()),
+    };
+    if slice.len() < header {
+        return Err("truncated Mach-O header".into());
+    }
+    let sizeofcmds = read_u32(&slice[20..24], le) as usize;
+    let commands_end = header
+        .checked_add(sizeofcmds)
+        .ok_or("Mach-O load-command overflow")?;
+    if commands_end > slice.len() {
+        return Err("Mach-O load commands exceed slice size".into());
+    }
+    Ok(())
+}
+
+fn read_u32(bytes: &[u8], le: bool) -> u32 {
+    let value = u32::from_be_bytes(bytes.try_into().unwrap());
+    if le { value.swap_bytes() } else { value }
+}
+
+fn read_u64(bytes: &[u8], le: bool) -> u64 {
+    let value = u64::from_be_bytes(bytes.try_into().unwrap());
+    if le { value.swap_bytes() } else { value }
 }
 
 fn spill(data: &[u8]) -> Result<PathBuf, String> {
